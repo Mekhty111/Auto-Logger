@@ -116,7 +116,6 @@ INFO | my_project_module.Analyzer.subtask executed in 0.1011 sec
 ```
 ## 🧠 Diagnostics & Analytics
 ```python
-Copy code
 print_wrapped_info()   # shows all wrapped functions and classes
 print_all_stats()      # prints performance and timing statistics
 # Chronolog can also build a call graph (Call Graph) to visualize relationships between functions.
@@ -124,11 +123,11 @@ print_all_stats()      # prints performance and timing statistics
 ## 🧰 Core Functions
 Function	Description
 ```python
-setup_logger_for_module(module_or_class)	Automatically wraps all functions and methods
-print_all_stats()	Prints aggregated execution statistics
-print_wrapped_info()	Displays wrapped functions and classes
-cleanup_old_archives(keep_last=10)	Deletes old log archives
-get_global_logger()	Returns the active loguru.logger instance
+setup_logger_for_module(module_or_class)	#Automatically wraps all functions and methods
+print_all_stats()	#Prints aggregated execution statistics
+print_wrapped_info()	#Displays wrapped functions and classes
+cleanup_old_archives(keep_last=10)	#Deletes old log archives
+get_global_logger()	#Returns the active loguru.logger instance
 ```
 
 ## 🧾 Installation
