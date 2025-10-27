@@ -68,7 +68,6 @@ print_wrapped_info()
 
 ## 🧩 Example Module (my_project_module.py)
 ```python
-Copy code
 import time
 
 def fetch_data():
