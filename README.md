@@ -118,8 +118,9 @@ INFO | my_project_module.Analyzer.subtask executed in 0.1011 sec
 ```python
 print_wrapped_info()   # shows all wrapped functions and classes
 print_all_stats()      # prints performance and timing statistics
-# Chronolog can also build a call graph (Call Graph) to visualize relationships between functions.
 ```
+#### Chronolog can also build a call graph (Call Graph) to visualize relationships between functions.
+---
 ## 🧰 Core Functions
 Function	Description
 ```python
