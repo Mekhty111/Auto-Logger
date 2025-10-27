@@ -1,40 +1,48 @@
-# ⚙️ Chronolog — умный авто-логгер и профилировщик для Python
+# ⚙️ Chronolog — Smart Auto-Logger and Profiler for Python
 
-**Chronolog** — это интеллектуальная система логирования, профилирования и диагностики для Python-проектов.  
-Он автоматически отслеживает работу всех модулей, функций и классов, измеряет время выполнения,  
-архивирует старые логи и формирует детальные отчёты с метриками **avg / min / max / total**.
-
----
-
-## 🚀 Возможности Chronolog
-
-- 🔁 **Автоматическое логирование** всех функций и методов  
-- ⏱️ **Измерение времени выполнения** с точностью до микросекунд  
-- 📊 **Аналитика производительности** — среднее, минимальное и максимальное время  
-- 📦 **Архивирование логов** каждой сессии в ZIP  
-- 🧩 **Поддержка модулей и классов любого уровня вложенности**  
-- 🧠 **Диагностика и отчёты** по модулям, функциям и классам  
-- 🕸 **Call Graphs (дерево вызовов)** по `trace_id`  
-- 🗑️ **Автоматическая очистка старых архивов**  
-- 💡 Основан на `loguru` — мощный и быстрый движок логирования  
+**Chronolog** is an intelligent logging, profiling, and diagnostics system for Python projects.  
+It automatically tracks all modules, functions, and classes, measures execution time,  
+archives old logs, and generates detailed reports with **avg / min / max / total** metrics.
 
 ---
 
-## 📂 Структура логов
+## 🌟 Why Chronolog?
 
+**Chronolog** combines **time (chrono)** and **logging (log)** —  
+creating a tool that doesn’t just write logs, but **tells the story of your code’s execution over time**.
+
+---
+
+## 🚀 Chronolog Features
+
+- 🔁 **Automatic logging** of all functions and methods  
+- ⏱️ **Execution time measurement** with microsecond precision  
+- 📊 **Performance analytics** — average, minimum, and maximum timings  
+- 📦 **Automatic archiving** of logs from each session (ZIP)  
+- 🧩 **Support for nested modules and classes**  
+- 🧠 **Diagnostics and detailed reports** for modules, functions, and classes  
+- 🕸 **Call Graphs** based on `trace_id`  
+- 🗑️ **Automatic cleanup** of old archives  
+- 💡 Built on top of **Loguru** — a fast and powerful logging engine  
+
+---
+
+## 📂 Log Structure
+```
 logs/
 │
-├── app_info.log # Логи уровня INFO
-├── app_error.log # Ошибки и исключения
-└── archives/ # Архив старых логов (.zip)
+├── app_info.log # INFO level logs
+├── app_error.log # Errors and exceptions
+└── archives/ # Archived logs (.zip)
+```
 
 
-
-Перед каждым запуском Chronolog архивирует предыдущие логи, создавая аккуратную историю выполнения проекта.  
+Before each new session, Chronolog automatically archives previous logs,  
+keeping a clean and organized history of your program’s runs.
 
 ---
 
-## ⚙️ Пример использования
+## ⚙️ Usage Example
 
 ```python
 import my_project_module
@@ -47,17 +55,19 @@ from chronolog import (
 
 logger = get_global_logger()
 
-# Оборачиваем модуль для отслеживания всех функций и классов
+# Wrap the module to automatically track all functions and classes
 setup_logger_for_module(my_project_module)
 
-# Запускаем основную логику
+# Run your main logic
 my_project_module.main()
 
-# После завершения — печатаем статистику
+# After execution — print collected statistics
 print_all_stats()
 print_wrapped_info()
-🧩 Пример модуля для анализа (my_project_module.py)
-python
+```
+
+## 🧩 Example Module (my_project_module.py)
+```python
 Copy code
 import time
 
@@ -80,13 +90,10 @@ def main():
     process_data()
     a = Analyzer()
     a.run()
-
-```
-
----
-📊 Пример вывода Chronolog
+```    
+## 📊 Example Output from Chronolog
 ```yaml
-Copy code
+
 ✅ Previous logs archived to: logs/archives/logs_2025-10-27_21-03-00.zip
 INFO | my_project_module.fetch_data executed in 0.3019 sec
 INFO | my_project_module.process_data executed in 0.4015 sec
@@ -107,44 +114,37 @@ INFO | my_project_module.Analyzer.subtask executed in 0.1011 sec
 🔹 my_project_module.fetch_data: 1 calls | total 0.3019 sec
 🔹 my_project_module.Analyzer.subtask: 1 calls | total 0.1011 sec
 ```
-
----
-🧠 Диагностика и аналитика
+## 🧠 Diagnostics & Analytics
 ```python
 Copy code
-print_wrapped_info()   # показывает все обернутые функции и классы
-print_all_stats()      # выводит статистику по времени и количеству вызовов
-Chronolog может анализировать дерево вызовов (Call Graph) и визуализировать связи между функциями.
+print_wrapped_info()   # shows all wrapped functions and classes
+print_all_stats()      # prints performance and timing statistics
+# Chronolog can also build a call graph (Call Graph) to visualize relationships between functions.
 ```
-🧰 Основные функции
-Функция	Назначение
-setup_logger_for_module(module_or_class)	Автоматическая обёртка всех функций и методов
-print_all_stats()	Печатает общую статистику выполнения
-print_wrapped_info()	Диагностика обернутых объектов
-cleanup_old_archives(keep_last=10)	Удаляет старые архивы логов
-get_global_logger()	Возвращает экземпляр loguru.logger
+## 🧰 Core Functions
+Function	Description
+```python
+setup_logger_for_module(module_or_class)	Automatically wraps all functions and methods
+print_all_stats()	Prints aggregated execution statistics
+print_wrapped_info()	Displays wrapped functions and classes
+cleanup_old_archives(keep_last=10)	Deletes old log archives
+get_global_logger()	Returns the active loguru.logger instance
+```
 
-🧾 Установка
-bash
-Copy code
+## 🧾 Installation
+```bash
 pip install loguru
-или добавьте chronolog.py в ваш проект и подключите:
 ```
-python
-Copy code
+Or simply add chronolog.py to your project and import it:
+
+```python
 from chronolog import setup_logger_for_module
 ```
-📄 Лицензия
+## 📄 License
 MIT License © 2025
-Автор: ChronoLab / Ваше имя
+Author: ChronoLab / Mekhty
 
-🌟 Почему Chronolog?
-“Chronolog” объединяет время (chrono) и логирование (log) —
-создавая инструмент, который не просто пишет логи, а рассказывает историю выполнения вашего кода во времени.
-
-💬 Обратная связь
-Идеи и предложения приветствуются!
-Создайте Issue или Pull Request на GitHub
-и помогите сделать Chronolog ещё умнее 🧠.
-
----
+## 💬 Feedback
+Ideas and suggestions are welcome!
+Open an Issue or Pull Request on GitHub
+and help make Chronolog even smarter 🧠.
