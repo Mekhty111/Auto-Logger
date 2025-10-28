@@ -132,7 +132,7 @@ get_global_logger()	#Returns the active loguru.logger instance
 
 ## 🧾 Installation
 ```bash
-pip install loguru
+pip install -r requirements.txt
 ```
 Or simply add chronolog.py to your project and import it:
 
