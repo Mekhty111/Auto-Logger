@@ -7,31 +7,44 @@ import pandas as pd
 from datetime import datetime
 import pytz
 import threading
+import types
+import inspect
+import weakref
+import atexit
+import shutil
+from pathlib import Path
+
+_class_instances = weakref.WeakSet()
 
 
 def clear_timing_logs():
-    """Удаляет старые JSONL файлы перед новым запуском"""
-    log_dir = "logss"
-    log_path = Path(log_dir)
-    if log_path.exists():
-        for f in log_path.glob("*.jsonl"):
-            f.unlink()
-        print(f"Очищены старые логи в {log_dir}")
+    """Removes old JSONL log files before a new run"""
+    log_dir = Path("Logs")
+    try:
+        if log_dir.exists():
+            shutil.rmtree(log_dir)
+    except Exception:
+        pass
 
 
 def log_timing():
-    """Декоратор для логирования времени выполнения"""
-    
+    """Decorator for logging function execution time (multiprocessing-safe)"""
+
     def decorator(func):
+        try:
+            file_path = inspect.getfile(func)
+            file_name = os.path.splitext(os.path.basename(file_path))[0]
+        except (TypeError, OSError):
+            file_name = "Unknown"
+
         @wraps(func)
         def wrapper(*args, **kwargs):
-            log_dir = "logss"
+            log_dir = "Logs"
             Path(log_dir).mkdir(exist_ok=True)
-            
+
             pid = os.getpid()
             tid = threading.get_ident()
-            
-            # Определяем полное имя функции
+
             if args and hasattr(args[0], '__class__'):
                 try:
                     class_name = args[0].__class__.__name__
@@ -40,18 +53,18 @@ def log_timing():
                     full_func_name = func.__name__
             else:
                 full_func_name = func.__name__
-            
+
             log_file = f"{log_dir}/{pid}.jsonl"
-            
-            # Измеряем время
+
             start_wall = time.perf_counter()
             start_timestamp = time.time()
             result = func(*args, **kwargs)
             elapsed_wall = time.perf_counter() - start_wall
             end_timestamp = time.time()
-            
+
             log_entry = {
                 "type": "function",
+                "file": file_name,
                 "function": full_func_name,
                 "pid": pid,
                 "tid": tid,
@@ -59,265 +72,277 @@ def log_timing():
                 "start_timestamp": start_timestamp,
                 "end_timestamp": end_timestamp,
             }
-            
+
             with open(log_file, 'a', encoding='utf-8') as f:
                 f.write(json.dumps(log_entry, ensure_ascii=False) + '\n')
-            
+
             return result
+
         return wrapper
+
     return decorator
 
 
-def log_class_total_timing(exclude_methods=None):
-    """
-    Декоратор класса - логирует суммарное время выполнения методов
-    
-    Args:
-        exclude_methods: список имен методов, которые нужно исключить из обертки
-                        (полезно для методов, используемых в multiprocessing)
-    """
-    if exclude_methods is None:
-        exclude_methods = []
-    
+class ClassTotalWrapper:
+    """Wrapper class for class methods to accumulate execution time"""
+
+    def __init__(self, func, method_name):
+        self.func = func
+        self.method_name = method_name
+        wraps(func)(self)
+
+    def __call__(self, *args, **kwargs):
+        if args:
+            instance = args[0]
+            start = time.perf_counter()
+            result = self.func(*args, **kwargs)
+            elapsed = time.perf_counter() - start
+
+            if hasattr(instance, '_method_times'):
+                instance._method_times.append(elapsed)
+
+            return result
+        else:
+            return self.func(*args, **kwargs)
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        return types.MethodType(self, obj)
+
+
+def log_class_total_timing():
+    """Class decorator that logs total execution time of all methods"""
+
     def decorator(cls):
         class_name = cls.__name__
+
+        try:
+            file_path = inspect.getfile(cls)
+            file_name = os.path.splitext(os.path.basename(file_path))[0]
+        except (TypeError, OSError):
+            file_name = "Unknown"
+
         original_init = cls.__init__
-        
+
         @wraps(original_init)
         def new_init(self, *args, **kwargs):
-            self._total_cpu_time = 0
+            self._method_times = []
             self._class_name = class_name
+            self._file_name = file_name
             self._instance_id = id(self)
-            self._start_wall_timestamp = time.time()
-            original_init(self, *args, **kwargs)
-        
-        cls.__init__ = new_init
-        
-        # Оборачиваем только обычные методы
-        for attr_name, attr_value in cls.__dict__.items():
-            # Пропускаем:
-            # 1. Приватные и магические методы
-            # 2. Методы в exclude_methods
-            # 3. staticmethod и classmethod
-            # 4. Некалируемые объекты
-            if (attr_name.startswith('_') or 
-                attr_name in exclude_methods or
-                isinstance(attr_value, (staticmethod, classmethod)) or
-                not callable(attr_value)):
-                continue
-            
+
             try:
-                wrapped = create_class_total_wrapper(attr_value, attr_name)
-                setattr(cls, attr_name, wrapped)
+                _class_instances.add(self)
+            except:
+                pass
+
+            original_init(self, *args, **kwargs)
+
+        cls.__init__ = new_init
+
+        for attr_name in dir(cls):
+            if attr_name.startswith('_'):
+                continue
+
+            try:
+                original_descriptor = cls.__dict__.get(attr_name)
+
+                if isinstance(original_descriptor, (staticmethod, classmethod)):
+                    continue
+
+                if isinstance(original_descriptor, property):
+                    continue
+
+                attr_value = getattr(cls, attr_name)
+
+                if callable(attr_value):
+                    wrapped = ClassTotalWrapper(attr_value, attr_name)
+                    setattr(cls, attr_name, wrapped)
             except (AttributeError, TypeError):
                 continue
-        
-        def __del__(self):
-            """Автоматически сохраняет при уничтожении объекта"""
-            if hasattr(self, '_total_cpu_time') and self._total_cpu_time > 0:
-                log_dir = "logss"
-                Path(log_dir).mkdir(exist_ok=True)
-                
-                pid = os.getpid()
-                tid = threading.get_ident()
-                full_name = f"{self._class_name}.TOTAL"
-                
-                log_file = f"{log_dir}/{pid}.jsonl"
-                
-                end_wall_timestamp = time.time()
-                wall_clock_time = end_wall_timestamp - self._start_wall_timestamp
-                
-                log_entry = {
-                    "type": "class_total",
-                    "function": full_name,
-                    "pid": pid,
-                    "tid": tid,
-                    "instance_id": self._instance_id,
-                    "cpu_time": self._total_cpu_time,
-                    "wall_clock_time": wall_clock_time,
-                    "start_timestamp": self._start_wall_timestamp,
-                    "end_timestamp": end_wall_timestamp,
-                }
-                
+
+        def save_timing_log(self):
+            """Explicitly saves accumulated timing logs"""
+            if not hasattr(self, '_method_times') or not self._method_times:
+                return
+
+            log_dir = "Logs"
+            Path(log_dir).mkdir(exist_ok=True)
+
+            pid = os.getpid()
+            tid = threading.get_ident()
+
+            log_file = f"{log_dir}/{pid}.jsonl"
+
+            log_entry = {
+                "type": "class_total",
+                "file": self._file_name,
+                "class": self._class_name,
+                "pid": pid,
+                "tid": tid,
+                "method_times": self._method_times.copy(),
+            }
+
+            try:
                 with open(log_file, 'a', encoding='utf-8') as f:
                     f.write(json.dumps(log_entry, ensure_ascii=False) + '\n')
-        
+            except:
+                pass
+
+        cls.save_timing_log = save_timing_log
+
+        def __del__(self):
+            try:
+                if hasattr(self, '_method_times') and self._method_times:
+                    self.save_timing_log()
+            except:
+                pass
+
         cls.__del__ = __del__
-        
         return cls
-    
+
     return decorator
 
 
-def create_class_total_wrapper(func, method_name):
-    """Создает wrapper который накапливает время"""
-    @wraps(func)
-    def wrapper(self, *args, **kwargs):
-        start = time.perf_counter()
-        result = func(self, *args, **kwargs)
-        elapsed = time.perf_counter() - start
-        
-        if hasattr(self, '_total_cpu_time'):
-            self._total_cpu_time += elapsed
-        
-        return result
-    
-    return wrapper
+def save_all_timing_logs():
+    """Explicitly saves timing logs of all registered class instances"""
+    instances_list = list(_class_instances)
+
+    saved_count = 0
+    for instance in instances_list:
+        if hasattr(instance, 'save_timing_log') and hasattr(instance, '_method_times'):
+            if instance._method_times:
+                try:
+                    instance.save_timing_log()
+                    saved_count += 1
+                except:
+                    pass
+
+    return saved_count
+
+
+atexit.register(save_all_timing_logs)
 
 
 def aggregate_timing_stats(output_file=None):
-    """Объединяет логи и вычисляет статистику с учетом параллелизма"""
-    log_dir = "logss"
-    
+    """Aggregates logs and computes statistics for both classes and functions"""
+
+    save_all_timing_logs()
+    time.sleep(0.3)
+
+    log_dir = "Logs"
     log_path = Path(log_dir)
-    all_data = []
     jsonl_files = list(log_path.glob("*.jsonl"))
-    
-    print(f"Найдено {len(jsonl_files)} файлов (по одному на процесс)")
-    
+
+    all_data = []
     for log_file in jsonl_files:
-        with open(log_file, 'r', encoding='utf-8') as f:
-            for line in f:
-                if line.strip():
-                    all_data.append(json.loads(line))
-    
+        try:
+            with open(log_file, 'r', encoding='utf-8') as f:
+                for line in f:
+                    if line.strip():
+                        try:
+                            all_data.append(json.loads(line))
+                        except json.JSONDecodeError:
+                            pass
+        except:
+            pass
+
     if not all_data:
-        print("Нет данных для анализа")
         return None
-    
+
     df = pd.DataFrame(all_data)
-    
-    # Разделяем по типу записи
-    normal_functions = df[df['type'] == 'function']
-    total_classes = df[df['type'] == 'class_total']
-    
-    # Статистика для обычных функций
-    if not normal_functions.empty:
-        stats_normal = normal_functions.groupby('function').agg(
-            count=('elapsed_time', 'count'),
-            mean=('elapsed_time', 'mean'),
-            min_time=('elapsed_time', 'min'),
-            max_time=('elapsed_time', 'max'),
-            total_time=('elapsed_time', 'sum'),
-            std=('elapsed_time', 'std'),
-            first_call=('start_timestamp', 'min'),
-            last_call=('end_timestamp', 'max')
-        ).reset_index()
-        
-        stats_normal['wall_clock_span'] = stats_normal['last_call'] - stats_normal['first_call']
-        stats_normal = stats_normal.drop(columns=['first_call', 'last_call'])
-        
-        stats_normal['type'] = 'function'
-        
-        stats_normal = stats_normal.rename(columns={
-            'count': 'calls_count',
-            'total_time': 'total_cpu_time'
-        })
-    else:
-        stats_normal = pd.DataFrame()
-    
-    # Статистика для TOTAL классов
+
+    # CLASS STATS
+    total_classes = df[df['type'] == 'class_total'].copy()
+    class_stats = []
+
     if not total_classes.empty:
-        stats_total = total_classes.groupby('function').agg(
-            instances=('instance_id', 'nunique'),
-            mean_cpu_time=('cpu_time', 'mean'),
-            total_cpu_time=('cpu_time', 'sum'),
-            mean_wall_time=('wall_clock_time', 'mean'),
-            first_start=('start_timestamp', 'min'),
-            last_end=('end_timestamp', 'max')
-        ).reset_index()
-        
-        stats_total['actual_wall_clock'] = stats_total['last_end'] - stats_total['first_start']
-        stats_total['parallelism_factor'] = (
-            stats_total['total_cpu_time'] / stats_total['actual_wall_clock']
-        )
-        stats_total = stats_total.drop(columns=['first_start', 'last_end'])
-        
-        stats_total['type'] = 'class'
-        
-        stats_total = stats_total.rename(columns={
-            'instances': 'calls_count'
-        })
-    else:
-        stats_total = pd.DataFrame()
-    
-    # Объединяем в одну таблицу
-    if not stats_normal.empty and not stats_total.empty:
-        combined_stats = pd.concat([stats_normal, stats_total], 
-                                   axis=0, 
-                                   ignore_index=True, 
-                                   sort=False)
-    elif not stats_normal.empty:
-        combined_stats = stats_normal
-    elif not stats_total.empty:
-        combined_stats = stats_total
-    else:
-        print("Нет данных для анализа")
-        return None
-    
-    # Упорядочиваем колонки
-    column_order = [
-        'type',
-        'function', 
-        'calls_count',
-        'mean',
-        'min_time',
-        'max_time',
-        'total_cpu_time',
-        'std',
-        'wall_clock_span',
-        'mean_cpu_time',
-        'mean_wall_time',
-        'actual_wall_clock',
-        'parallelism_factor'
-    ]
-    
-    existing_cols = [col for col in column_order if col in combined_stats.columns]
-    combined_stats = combined_stats[existing_cols]
-    
-    # Округляем
-    numeric_cols = combined_stats.select_dtypes(include=['float64', 'float32']).columns
-    combined_stats[numeric_cols] = combined_stats[numeric_cols].round(4)
-    
-    # Сортируем
-    combined_stats = combined_stats.sort_values(
-        by=['type', 'total_cpu_time'], 
-        ascending=[False, False]
-    ).reset_index(drop=True)
-    
-    # Вывод
-    print(f"\n{'='*80}")
-    print("ОБЪЕДИНЕННАЯ СТАТИСТИКА (Функции + Классы с параллелизмом)")
-    print(f"{'='*80}\n")
-    print(combined_stats.to_string(index=False))
-    
-    print(f"\n{'='*80}")
-    print("ЛЕГЕНДА:")
-    print(f"{'='*80}")
-    print("type:")
-    print("  • function - обычные функции")
-    print("  • class - классы с методами (параллельное выполнение)")
-    print("\nДля классов:")
-    print("  • parallelism_factor:")
-    print("      - ~1.0 = последовательное")
-    print("      - >1.0 = параллельное (напр., 3.5 = ~4 экземпляра одновременно)")
-    print(f"{'='*80}\n")
-    
-    # Сохраняем
+        total_classes['class_name'] = total_classes['file'] + '.' + total_classes['class']
+
+        for class_name in total_classes['class_name'].unique():
+            class_data = total_classes[total_classes['class_name'] == class_name]
+
+            all_times = []
+            for times_list in class_data['method_times']:
+                if isinstance(times_list, list):
+                    all_times.extend(times_list)
+                elif isinstance(times_list, (int, float)):
+                    all_times.append(times_list)
+
+            if not all_times:
+                continue
+
+            mean_time = sum(all_times) / len(all_times)
+            min_time = min(all_times)
+            max_time = max(all_times)
+
+            if len(all_times) > 1:
+                variance = sum((x - mean_time) ** 2 for x in all_times) / (len(all_times) - 1)
+                std_time = variance ** 0.5
+            else:
+                std_time = 0.0
+
+            class_stats.append({
+                'name': class_name,
+                'count': len(all_times),
+                'mean': mean_time,
+                'min_time': min_time,
+                'max_time': max_time,
+                'std': std_time
+            })
+
+    # FUNCTION STATS
+    total_functions = df[df['type'] == 'function'].copy()
+    function_stats = []
+
+    if not total_functions.empty:
+        total_functions['function_name'] = total_functions['file'] + '.' + total_functions['function']
+
+        for func_name in total_functions['function_name'].unique():
+            func_data = total_functions[total_functions['function_name'] == func_name]
+            times = func_data['elapsed_time'].tolist()
+
+            if not times:
+                continue
+
+            mean_time = sum(times) / len(times)
+            min_time = min(times)
+            max_time = max(times)
+
+            if len(times) > 1:
+                variance = sum((x - mean_time) ** 2 for x in times) / (len(times) - 1)
+                std_time = variance ** 0.5
+            else:
+                std_time = 0.0
+
+            function_stats.append({
+                'name': func_name,
+                'count': len(times),
+                'mean': mean_time,
+                'min_time': min_time,
+                'max_time': max_time,
+                'std': std_time
+            })
+
+    # SAVE STATS DATAFRAME
     baku_timezone = pytz.timezone('Asia/Baku')
-    formatted_datetime = datetime.utcnow().replace(
-        tzinfo=pytz.utc
-    ).astimezone(baku_timezone).strftime('%Y-%m-%d %H-%M-%S')
-    
-    excel_path = f'{log_dir}/logs_{formatted_datetime}.xlsx'
-    combined_stats.to_excel(excel_path, sheet_name='All_Stats', index=False)
-    
-    print(f"✓ Статистика сохранена в {excel_path}")
-    
-    # Удаляем временные файлы
-    for log_file in jsonl_files:
-        log_file.unlink()
-    
-    print(f"✓ Удалено {len(jsonl_files)} временных файлов")
-    
-    return combined_stats
+    formatted_datetime = datetime.utcnow().replace(tzinfo=pytz.utc).astimezone(baku_timezone).replace(microsecond=0)
+
+    stats_functions = pd.DataFrame(function_stats)
+    stats_functions = pd.concat([stats_functions, pd.DataFrame(class_stats)], axis=0, ignore_index=True)
+
+    numeric_cols = ['mean', 'min_time', 'max_time', 'std']
+    stats_functions[numeric_cols] = stats_functions[numeric_cols].round(2)
+    stats_functions['datetime'] = formatted_datetime
+    stats_functions['datetime'] = stats_functions['datetime'].dt.tz_localize(None)
+    stats_functions = stats_functions.sort_values(by='mean', ascending=False).reset_index(drop=True)
+
+    log_dir = Path("Logs")
+    try:
+        if log_dir.exists():
+            shutil.rmtree(log_dir)
+    except Exception:
+        pass
+
+    return stats_functions
